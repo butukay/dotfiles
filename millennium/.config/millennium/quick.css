@@ -1,0 +1,7 @@
+/* Palette: Steam Violet Colors. Main-window controls are customized below. */
+
+/* Main Steam window: hide window controls and the Big Picture shortcut. */
+html.MillenniumWindow_MainSteamWindow .qP17eBPXkfezFfexZ4hC3,
+html.MillenniumWindow_MainSteamWindow ._3LKQ3S_yqrebeNLF6aeiog {
+  display: none !important;
+}

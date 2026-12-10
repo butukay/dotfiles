@@ -1,0 +1,8 @@
+bonsai
+cbonsai
+google-chrome
+millennium-bin
+spotify
+t3code-bin
+tty-clock
+yay-bin

@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Allow Sway's bare-Win release binding only after a tap, not a drag."""
+
+import ctypes
+import fcntl
+import json
+import os
+from pathlib import Path
+import selectors
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+
+TAP_US = 200_000
+WIN = {125: "nop luch-tap-left", 126: "nop luch-tap-right"}
+IPC = struct.Struct("<6sII")
+INPUT_EVENT = struct.Struct("@llHHi")
+EV_SYN, EV_KEY, EV_REL = 0, 1, 2
+
+
+def filter_events(fd, event_type, codes):
+    word_bits = 8 * ctypes.sizeof(ctypes.c_ulong)
+    bits = (ctypes.c_ulong * (max(codes) // word_bits + 1))()
+    for code in codes:
+        bits[code // word_bits] |= 1 << (code % word_bits)
+    # EVIOCSMASK applies only to this reader. For EV_SYN it selects event types.
+    mask = struct.pack("=IIQ", event_type, ctypes.sizeof(bits), ctypes.addressof(bits))
+    fcntl.ioctl(fd, 0x40104593, mask)
+
+
+def watch_devices(selector, devices):
+    for path in Path("/dev/input").glob("event*"):
+        if path in devices.values():
+            continue
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            continue  # Only devices already readable by the session user.
+        try:
+            filter_events(fd, EV_KEY, [*WIN, *range(0x110, 0x120)])
+            filter_events(fd, EV_REL, [6, 8, 11, 12])  # Horizontal/vertical scroll.
+            filter_events(fd, EV_SYN, [EV_SYN, EV_KEY, EV_REL])
+            fcntl.ioctl(fd, 0x400445A0, struct.pack("=i", time.CLOCK_MONOTONIC))
+            selector.register(fd, selectors.EVENT_READ)
+            devices[fd] = path
+        except OSError:
+            os.close(fd)
+
+
+def main(launcher):
+    ipc_path = os.environ["SWAYSOCK"]
+    with (open(ipc_path + ".luch-tap.lock", "a") as lock,
+          socket.socket(socket.AF_UNIX) as ipc, selectors.DefaultSelector() as selector):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return  # Already running in this session (e.g. after a reload).
+
+        ipc.connect(ipc_path)
+        topics = b'["binding","input"]'
+        ipc.sendall(IPC.pack(b"i3-ipc", len(topics), 2) + topics)
+        selector.register(ipc, selectors.EVENT_READ)
+        devices = {}
+        watch_devices(selector, devices)
+        pending = bytearray()
+        held = set()
+        start = None
+        taps = {}
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+
+        while True:
+            ready = selector.select()
+            ipc_ready = any(key.fileobj is ipc for key, _ in ready)
+            events = []
+            # Drain evdev before processing release bindings, even if epoll woke
+            # for IPC first. The compositor has already seen the kernel event.
+            for fd in tuple(devices) if ipc_ready else (key.fd for key, _ in ready):
+                while True:
+                    try:
+                        data = os.read(fd, INPUT_EVENT.size * 64)
+                    except BlockingIOError:
+                        break
+                    except OSError:
+                        selector.unregister(fd)
+                        os.close(fd)
+                        del devices[fd]
+                        held = {key for key in held if key[0] != fd}
+                        start = None
+                        taps.clear()
+                        break
+                    for sec, usec, kind, code, value in INPUT_EVENT.iter_unpack(data):
+                        if kind != EV_SYN or code == 3:  # SYN_DROPPED
+                            events.append((sec * 1_000_000 + usec, fd, kind, code, value))
+            for when, fd, kind, code, value in sorted(events, key=lambda event: event[0]):
+                key = fd, code
+                if kind == EV_SYN:
+                    held = {key for key in held if key[0] != fd}
+                    start = None
+                    taps.clear()
+                elif kind == EV_REL:
+                    start = None
+                elif value == 1:
+                    if code in WIN:
+                        taps.pop(WIN[code], None)
+                    start = (key, when) if code in WIN and not held else None
+                    held.add(key)
+                elif value == 0:
+                    held.discard(key)
+                    if start and start[0] == key:
+                        if when - start[1] <= TAP_US:
+                            taps[WIN[code]] = when
+                        start = None
+
+            if not ipc_ready:
+                continue
+            chunk = ipc.recv(65536)
+            if not chunk:
+                return
+            pending.extend(chunk)
+            while len(pending) >= IPC.size:
+                _, length, _ = IPC.unpack_from(pending)
+                end = IPC.size + length
+                if len(pending) < end:
+                    break
+                event = json.loads(pending[IPC.size:end])
+                del pending[:end]
+                if event.get("success") is False:
+                    raise RuntimeError("Sway rejected the binding subscription")
+                if event.get("change") == "added" and "input" in event:
+                    watch_devices(selector, devices)
+                command = event.get("binding", {}).get("command")
+                tap = taps.pop(command, None)
+                # A kernel-side tap alone is not enough: Sway must also accept
+                # its bare release binding (no key chord, normal lock/mode rules).
+                if tap is not None and time.monotonic_ns() // 1000 - tap <= TAP_US:
+                    subprocess.Popen(launcher, stdin=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

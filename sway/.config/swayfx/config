@@ -1,0 +1,8 @@
+# Existing Graphite Lavender desktop with rounded window corners.
+include /home/butukay/.config/sway/config
+
+corner_radius 12
+smart_corner_radius disable
+blur disable
+shadows disable
+animation_duration_ms 0

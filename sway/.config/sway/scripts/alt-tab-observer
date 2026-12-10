@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Observe Alt release for one session-local Sway window-switching cycle."""
+
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+# Layer Shell requires a Wayland GDK connection; this is process-local.
+os.environ["GDK_BACKEND"] = "wayland"
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+gi.require_foreign("cairo")
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell
+import cairo
+
+
+def report(message):
+    print(f"alt-tab-observer: {message}", file=sys.stderr, flush=True)
+
+
+class Observer:
+    def __init__(self, cycle_path):
+        self.cycle_path = cycle_path
+        self.finishing = False
+        self.focus_seen = False
+        self.mapped_at = None
+        self.no_alt_since = None
+        self.check_after = float("inf")
+        self.started = time.monotonic()
+        self.display = Gdk.Display.get_default()
+        self.keymap = Gdk.Keymap.get_for_display(self.display)
+        self.window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        self.window.set_decorated(False)
+        self.window.set_resizable(False)
+        self.window.set_app_paintable(True)
+        self.window.set_default_size(1, 1)
+        self.window.set_size_request(1, 1)
+        visual = self.window.get_screen().get_rgba_visual()
+        if visual is not None:
+            self.window.set_visual(visual)
+
+        GtkLayerShell.init_for_window(self.window)
+        GtkLayerShell.set_namespace(self.window, "sway-alt-tab-observer")
+        GtkLayerShell.set_layer(self.window, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_keyboard_mode(self.window, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        GtkLayerShell.set_exclusive_zone(self.window, 0)
+        GtkLayerShell.set_anchor(self.window, GtkLayerShell.Edge.TOP, True)
+        GtkLayerShell.set_anchor(self.window, GtkLayerShell.Edge.LEFT, True)
+
+        self.window.add_events(
+            Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.KEY_RELEASE_MASK
+            | Gdk.EventMask.FOCUS_CHANGE_MASK
+        )
+        self.window.connect("draw", self.draw)
+        self.window.connect("realize", self.realize)
+        self.window.connect("map-event", self.map_event)
+        self.window.connect("focus-in-event", self.focus_in)
+        self.window.connect("key-press-event", self.key_press)
+        self.window.connect("key-release-event", self.key_release)
+        self.window.connect("delete-event", self.delete)
+        # Deliberately no focus-out handler: previews temporarily refocus this
+        # same exclusive layer after moving Sway's logical window focus.
+        self.timer = GLib.timeout_add(25, self.poll)
+
+    def draw(self, _widget, context):
+        context.set_operator(cairo.OPERATOR_SOURCE)
+        context.set_source_rgba(0, 0, 0, 0)
+        context.paint()
+        return True
+
+    def realize(self, widget):
+        # The observer must not intercept pointer events, even at its 1px spot.
+        widget.get_window().input_shape_combine_region(cairo.Region(), 0, 0)
+
+    def focus_in(self, _widget, _event):
+        self.focus_seen = True
+        # wl_keyboard.modifiers may follow the enter event. Avoid mistaking
+        # the initial empty state for an already released Alt key.
+        self.check_after = time.monotonic() + 0.075
+        self.no_alt_since = None
+        return False
+
+    def map_event(self, _widget, _event):
+        self.mapped_at = time.monotonic()
+        self.no_alt_since = None
+        return False
+
+    def key_press(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.finish("--cycle-cancel")
+        return True
+
+    def key_release(self, _widget, event):
+        if event.keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R):
+            self.finish("--cycle-end")
+        return True
+
+    def delete(self, _widget, _event):
+        self.finish(None)
+        return True
+
+    def poll(self):
+        if self.finishing:
+            return False
+        if not self.cycle_path.exists():
+            self.finish(None)
+            return False
+        now = time.monotonic()
+        can_check = self.focus_seen and now >= self.check_after
+        if not self.focus_seen and self.mapped_at is not None:
+            # Gtk's focus-in signal is not guaranteed for Layer Shell. Once
+            # the mapped surface has had time to receive enter/modifiers,
+            # checking the keymap also catches release-before-map gestures.
+            can_check = now - self.mapped_at >= 0.18
+        if can_check:
+            modifiers = self.keymap.get_modifier_state()
+            if not modifiers & Gdk.ModifierType.MOD1_MASK:
+                if self.no_alt_since is None:
+                    self.no_alt_since = now
+                elif now - self.no_alt_since >= 0.04:
+                    self.finish("--cycle-end")
+                    return False
+            else:
+                self.no_alt_since = None
+        elif not self.focus_seen and now - self.started > 3:
+            # Fail open if a compositor/toolkit issue prevents focus-in. An
+            # invisible exclusive surface must never trap input indefinitely.
+            report("keyboard focus was not reported; ending the cycle")
+            self.finish("--cycle-end")
+            return False
+        return True
+
+    def finish(self, callback):
+        if self.finishing:
+            return
+        self.finishing = True
+        if not self.cycle_path.exists():
+            callback = None
+        self.window.destroy()
+        # Release Layer Shell's exclusive keyboard focus before the separate
+        # helper commits/focuses the selected application over its IPC socket.
+        try:
+            self.display.sync()
+        except Exception:
+            self.display.flush()
+        if callback is not None and self.cycle_path.exists():
+            helper = Path.home() / ".config/sway/scripts/window-switcher"
+            try:
+                subprocess.Popen([str(helper), callback], stdin=subprocess.DEVNULL)
+            except OSError as error:
+                report(f"could not finish the switching cycle: {error}")
+        if Gtk.main_level():
+            Gtk.main_quit()
+
+    def stop(self, _signum, _frame):
+        self.finish(None)
+
+    def run(self):
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, self.stop)
+        self.window.show_all()
+        if not self.finishing:
+            Gtk.main()
+
+
+def main():
+    socket = os.environ.get("SWAYSOCK")
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not socket or not runtime:
+        report("SWAYSOCK and XDG_RUNTIME_DIR must be set")
+        return 1
+    token = hashlib.sha256(socket.encode()).hexdigest()[:16]
+    directory = Path(runtime) / "sway-rice"
+    cycle_path = directory / f"cycle-{token}.json"
+    if not cycle_path.exists():
+        return 0
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_fd = os.open(directory / f"observer-{token}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    pid_path = directory / f"observer-{token}.pid"
+    own_pid = str(os.getpid())
+    owns_lock = False
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        owns_lock = True
+        if not cycle_path.exists():
+            return 0
+        initialized, _arguments = Gtk.init_check([])
+        if not initialized or not GtkLayerShell.is_supported():
+            report("GTK Wayland Layer Shell is unavailable")
+            return 1
+        fd = os.open(pid_path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as stream:
+            stream.write(own_pid + "\n")
+        Observer(cycle_path).run()
+        return 0
+    finally:
+        if owns_lock:
+            try:
+                if pid_path.read_text().strip() == own_pid:
+                    pid_path.unlink()
+            except FileNotFoundError:
+                pass
+        os.close(lock_fd)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        report(str(error))
+        raise SystemExit(1)

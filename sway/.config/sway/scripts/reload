@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+swaymsg -q reload
+"$HOME/.config/sway/scripts/waybar-control" reload
+makoctl reload
+notify-send -a Sway "Оформление обновлено" "Sway · Waybar · mako"

@@ -1,0 +1,5 @@
+# Install with: tic -o ~/.terminfo ~/.config/foot/cmatrix.terminfo
+# Treat CMatrix's background color 0 as Foot's default background (SGR 49).
+foot-cmatrix|Foot with the default background for CMatrix,
+	setab=\E[%?%p1%{0}%=%t49%e%p1%{8}%<%t4%p1%d%e%p1%{16}%<%t10%p1%{8}%-%d%e48:5:%p1%d%;m,
+	use=foot,

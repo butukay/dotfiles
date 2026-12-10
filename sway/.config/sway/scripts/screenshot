@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case "${1:-region}" in
+    region)
+        geometry=$(slurp -c c4b5fd -b 16161e88 -w 2) || exit 0
+        grim -g "$geometry" - | wl-copy --type image/png
+        ;;
+    screen) grim - | wl-copy --type image/png ;;
+    *) exit 2 ;;
+esac
+notify-send -a Sway 'Скриншот скопирован' 'Изображение находится в буфере обмена.'

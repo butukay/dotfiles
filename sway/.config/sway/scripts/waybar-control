@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Deterministic hide/show/reload for the Waybar belonging to this SWAYSOCK."""
+from pathlib import Path
+import fcntl
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+import time
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in {'hide', 'show', 'toggle', 'reload'}:
+        raise RuntimeError('Usage: waybar-control hide|show|toggle|reload')
+    action = sys.argv[1]
+    socket = os.environ.get('SWAYSOCK', '')
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    if not socket or not runtime:
+        raise RuntimeError('SWAYSOCK and XDG_RUNTIME_DIR are required')
+    directory = Path(runtime) / 'sway-rice'
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    token = hashlib.sha256(socket.encode()).hexdigest()[:16]
+    pid_file = directory / f'waybar-{Path(socket).name}.pid'
+    hidden = directory / f'bar-hidden-{token}'
+    manual_hidden = directory / f'bar-manual-hidden-{token}'
+    switching = directory / f'switcher-{token}.json'
+    config = str(Path.home() / '.config/sway/waybar/config')
+
+    def managed_pid():
+        try:
+            pid = int(pid_file.read_text().strip())
+            if pid <= 1:
+                return None
+            process = Path('/proc') / str(pid)
+            if process.stat().st_uid != os.getuid() or (process / 'comm').read_text().strip() != 'waybar':
+                return None
+            args = (process / 'cmdline').read_bytes().rstrip(b'\0').decode().split('\0')
+            matches = any(
+                (value in {'--config', '-c'} and index + 1 < len(args) and args[index + 1] == config)
+                or value == f'--config={config}'
+                for index, value in enumerate(args)
+            )
+            if not matches or '\nState:\tZ' in (process / 'status').read_text():
+                return None
+            return pid
+        except (OSError, ValueError, UnicodeError):
+            return None
+
+    def send_visibility(pid, signum):
+        if pid is None:
+            return
+        try:
+            status = (Path('/proc') / str(pid) / 'status').read_text()
+            caught = next(int(line.split()[1], 16) for line in status.splitlines() if line.startswith('SigCgt:'))
+            # During startup the panel is already hidden. Its supervisor will
+            # apply the desired marker once signal handlers and surfaces exist.
+            if caught & (1 << (signum - 1)) and managed_pid() == pid:
+                os.kill(pid, signum)
+        except (OSError, StopIteration):
+            pass
+
+    lock_file = directory / f'waybar-control-{token}.lock'
+    with lock_file.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if action == 'toggle':
+            if manual_hidden.exists():
+                manual_hidden.unlink()
+            else:
+                manual_hidden.touch(mode=0o600, exist_ok=True)
+            # Keep the user's choice separate from automatic game hiding.
+            should_hide = manual_hidden.exists() or hidden.exists() or switching.exists()
+            send_visibility(managed_pid(), signal.SIGUSR1 if should_hide else signal.SIGUSR2)
+        elif action == 'hide':
+            hidden.touch(mode=0o600, exist_ok=True)
+            send_visibility(managed_pid(), signal.SIGUSR1)
+        elif action == 'show':
+            hidden.unlink(missing_ok=True)
+            send_visibility(managed_pid(), signal.SIGUSR1 if manual_hidden.exists() else signal.SIGUSR2)
+        else:
+            old_pid = managed_pid()
+            if old_pid is not None:
+                try:
+                    os.kill(old_pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline and managed_pid() == old_pid:
+                    time.sleep(0.05)
+                if managed_pid() == old_pid:
+                    raise RuntimeError('Existing scoped Waybar did not stop; no second panel was started')
+                # Let the old supervisor reap its child and remove its PID file.
+                deadline = time.monotonic() + 1
+                while time.monotonic() < deadline:
+                    try:
+                        if pid_file.read_text().strip() != str(old_pid):
+                            break
+                    except FileNotFoundError:
+                        break
+                    time.sleep(0.05)
+            if managed_pid() is not None:
+                raise RuntimeError('Another scoped panel has appeared; refusing a duplicate')
+            pid_file.unlink(missing_ok=True)
+            state = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'sway-rice'
+            state.mkdir(mode=0o700, parents=True, exist_ok=True)
+            wrapper = Path.home() / '.config/sway/scripts/waybar'
+            with (state / 'waybar.log').open('a') as log:
+                wrapper_process = subprocess.Popen(
+                    [str(wrapper)], stdin=subprocess.DEVNULL, stdout=log,
+                    stderr=subprocess.STDOUT, start_new_session=True,
+                )
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if managed_pid() is not None:
+                    return
+                if wrapper_process.poll() is not None:
+                    raise RuntimeError(f'Panel supervisor exited; see {state / "waybar.log"}')
+                time.sleep(0.05)
+            raise RuntimeError(f'Panel did not create its PID file; see {state / "waybar.log"}')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, RuntimeError) as error:
+        print(f'Sway Waybar control: {error}', file=sys.stderr)
+        raise SystemExit(1)

@@ -1,0 +1,135 @@
+{
+  "name": "waybar-settings",
+  "layer": "overlay",
+  "position": "top",
+  "exclusive": false,
+  "passthrough": false,
+  "margin-top": 8,
+  "margin-bottom": 0,
+  "margin-left": 0,
+  "margin-right": 18,
+  "spacing": 0,
+  "no-center": true,
+  "expand-left": true,
+  "reload_style_on_change": true,
+  "on-sigusr1": "hide",
+  "on-sigusr2": "show",
+  "modules-left": [
+    "group/settings"
+  ],
+  "group/settings": {
+    "orientation": "vertical",
+    "expand": true,
+    "modules": [
+      "group/volume",
+      "pulseaudio/slider",
+      "group/microphone",
+      "pulseaudio/slider#microphone",
+      "group/actions"
+    ]
+  },
+  "pulseaudio": {
+    "format": "<span font_family='JetBrainsMono Nerd Font' size='13824' rise='-2048'>{icon}</span><span size='6144'> </span>Громкость",
+    "format-muted": "<span font_family='JetBrainsMono Nerd Font' size='13824' rise='-2048'>󰖁</span><span size='6144'> </span>Громкость",
+    "format-bluetooth": "<span font_family='JetBrainsMono Nerd Font' size='13824' rise='-2048'>{icon}</span><span size='6144'> </span>Громкость",
+    "format-icons": {
+      "default": [
+        "󰕿",
+        "󰖀",
+        "󰕾"
+      ]
+    },
+    "align": 0,
+    "scroll-step": 2,
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "tooltip-format": "{desc}\nНажми, чтобы включить или выключить звук"
+  },
+  "pulseaudio/slider": {
+    "min": 0,
+    "max": 100,
+    "orientation": "horizontal",
+    "expand": true
+  },
+  "group/microphone": {
+    "orientation": "horizontal",
+    "modules": [
+      "wireplumber#microphone",
+      "wireplumber#value"
+    ]
+  },
+  "wireplumber#microphone": {
+    "node-type": "Audio/Source",
+    "format": "<span font_family='JetBrainsMono Nerd Font' size='13824' rise='-2048'>󰍬</span><span size='6144'> </span>Микрофон",
+    "format-muted": "<span font_family='JetBrainsMono Nerd Font' size='13824' rise='-2048'>󰍭</span><span size='6144'> </span>Микрофон",
+    "align": 0,
+    "scroll-step": 2,
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle",
+    "tooltip-format": "{node_name}\nНажми, чтобы включить или выключить микрофон"
+  },
+  "wireplumber#value": {
+    "node-type": "Audio/Source",
+    "format": "{volume}%",
+    "format-muted": "выкл.",
+    "align": 1,
+    "scroll-step": 2,
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle",
+    "tooltip": false
+  },
+  "pulseaudio/slider#microphone": {
+    "min": 0,
+    "max": 100,
+    "target": "source",
+    "orientation": "horizontal",
+    "expand": true,
+    "zero-on-mute": false,
+    "unmute-on-volume-change": false
+  },
+  "group/actions": {
+    "orientation": "horizontal",
+    "modules": [
+      "custom/settings-poweroff",
+      "custom/settings-reboot",
+      "custom/settings-exit"
+    ]
+  },
+  "custom/settings-poweroff": {
+    "format": "<span font_family='JetBrainsMono Nerd Font' size='12288' rise='-1024'>󰐥</span><span size='6144'> </span>Выключить",
+    "justify": "center",
+    "align": 0.5,
+    "expand": true,
+    "tooltip": false,
+    "on-click": "@FAST_CONTROL@ confirm poweroff"
+  },
+  "custom/settings-reboot": {
+    "format": "<span font_family='JetBrainsMono Nerd Font' size='12288' rise='-1024'>󰜉</span><span size='6144'> </span>Перезапуск",
+    "justify": "center",
+    "align": 0.5,
+    "expand": true,
+    "tooltip": false,
+    "on-click": "@FAST_CONTROL@ confirm reboot"
+  },
+  "custom/settings-exit": {
+    "format": "<span font_family='JetBrainsMono Nerd Font' size='12288' rise='-1024'>󰳠</span><span size='6144'> </span>Выйти",
+    "justify": "center",
+    "align": 0.5,
+    "expand": true,
+    "tooltip": false,
+    "on-click": "@FAST_CONTROL@ confirm exit"
+  },
+  "group/volume": {
+    "orientation": "horizontal",
+    "modules": [
+      "pulseaudio",
+      "pulseaudio#value"
+    ]
+  },
+  "pulseaudio#value": {
+    "format": "{volume}%",
+    "format-muted": "выкл.",
+    "format-bluetooth": "{volume}%",
+    "align": 1,
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "tooltip": false
+  },
+  "start_hidden": true
+}

@@ -1,0 +1,139 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 38,
+  "spacing": 0,
+  "margin-top": 12,
+  "margin-left": 18,
+  "margin-right": 18,
+  "margin-bottom": 4,
+  "reload_style_on_change": true,
+  "fixed-center": true,
+  "start_hidden": true,
+  "on-sigusr1": "hide",
+  "on-sigusr2": "show",
+  "modules-left": [
+    "sway/workspaces",
+    "sway/mode",
+    "sway/window"
+  ],
+  "modules-center": [
+    "clock"
+  ],
+  "modules-right": [
+    "sway/language",
+    "custom/settings"
+  ],
+  "custom/launcher": {
+    "format": "",
+    "tooltip-format": "Приложения · Super+R",
+    "on-click": "/home/butukay/.local/bin/luch toggle"
+  },
+  "clock": {
+    "timezone": "Europe/Moscow",
+    "format": "{:%A, %d %B %Y  <span foreground='#6f667e'>·</span>  <span foreground='#f0eaf7' weight='600'>%H:%M</span>}",
+    "tooltip-format": "<big>{:%B %Y}</big>\n<tt><small>{calendar}</small></tt>",
+    "calendar": {
+      "mode": "month",
+      "mode-mon-col": 3,
+      "weeks-pos": "right",
+      "format": {
+        "today": "<span color='#c4b5fd'><b>{}</b></span>"
+      }
+    }
+  },
+  "cpu": {
+    "format": "  {usage}%",
+    "interval": 5,
+    "on-click": "foot -e top",
+    "tooltip": false
+  },
+  "memory": {
+    "format": "  {used:0.1f}G",
+    "interval": 10,
+    "tooltip-format": "Оперативная память: {used:0.1f} / {total:0.1f} GiB"
+  },
+  "network": {
+    "format-wifi": "",
+    "format-ethernet": "󰈀",
+    "format-disconnected": "󰤮",
+    "tooltip-format": "{ifname} · {ipaddr}",
+    "tooltip-format-wifi": "{essid} · {signalStrength}%\n{ipaddr}",
+    "on-click": "nm-connection-editor"
+  },
+  "pulseaudio": {
+    "format": "{icon} {volume}%",
+    "format-muted": "󰖁",
+    "format-icons": {
+      "default": [
+        "󰕿",
+        "󰖀",
+        "󰕾"
+      ]
+    },
+    "scroll-step": 2,
+    "on-click": "/home/butukay/.config/sway/scripts/quick-settings toggle",
+    "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "tooltip-format": "{desc}\nНажатие — быстрые настройки · Прокрутка — громкость · ПКМ — без звука",
+    "max-volume": 100
+  },
+  "custom/settings": {
+    "format": "󰘮",
+    "on-click": "/home/butukay/.config/sway/scripts/quick-settings-toggle",
+    "exec": "/home/butukay/.config/sway/scripts/quick-settings-indicator",
+    "return-type": "json",
+    "signal": 9,
+    "exec-on-event": false,
+    "tooltip": false
+  },
+  "sway/workspaces": {
+    "format": "{name}",
+    "all-outputs": false,
+    "disable-scroll": true,
+    "persistent-workspaces": {
+      "1": ["Samsung Electric Company Odyssey G60SF HNAY700209"],
+      "2": ["Samsung Electric Company Odyssey G60SF HNAY700209"],
+      "3": ["Samsung Electric Company Odyssey G60SF HNAY700209"],
+      "4": ["Samsung Electric Company Odyssey G60SF HNAY700209"],
+      "5": ["Samsung Electric Company Odyssey G60SF HNAY700209"],
+      "11:1": ["BNQ BenQ GL2580 L9H00203019"],
+      "12:2": ["BNQ BenQ GL2580 L9H00203019"],
+      "13:3": ["BNQ BenQ GL2580 L9H00203019"],
+      "14:4": ["BNQ BenQ GL2580 L9H00203019"],
+      "15:5": ["BNQ BenQ GL2580 L9H00203019"]
+    }
+  },
+  "sway/window": {
+    "format": "{title}",
+    "max-length": 90,
+    "tooltip": false
+  },
+  "sway/mode": {
+    "format": "{}",
+    "tooltip": false
+  },
+  "sway/language": {
+    "format": "{shortDescription}",
+    "tooltip": false,
+    "on-click": "swaymsg input type:keyboard xkb_switch_layout next"
+  },
+  "group/system": {
+    "orientation": "horizontal",
+    "cursor": true,
+    "drawer": {
+      "transition-duration": 180,
+      "children-class": "system-detail",
+      "transition-left-to-right": false,
+      "click-to-reveal": true
+    },
+    "modules": [
+      "custom/stats",
+      "cpu",
+      "memory"
+    ]
+  },
+  "custom/stats": {
+    "format": "",
+    "tooltip-format": "CPU и память · нажми, чтобы раскрыть"
+  }
+}

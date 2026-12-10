@@ -1,0 +1,4 @@
+#!/bin/sh
+# Telegram's titlebar layout, scoped to this launch and no global preferences.
+export LD_PRELOAD="/home/butukay/.local/lib/window-controls/libtelegram-no-controls.so${LD_PRELOAD:+:$LD_PRELOAD}"
+exec /usr/bin/Telegram "$@"

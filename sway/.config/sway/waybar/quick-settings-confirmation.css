@@ -1,0 +1,44 @@
+#waybar-confirmation {
+  background: transparent;
+  color: #e4dfed;
+  font-family: "Adwaita Sans", "JetBrainsMono Nerd Font", sans-serif;
+  font-size: 12px;
+}
+#waybar-confirmation #confirmation-card {
+  background: #14121b;
+  border: 1px solid #393340;
+  border-radius: 12px;
+  padding: 22px;
+}
+#waybar-confirmation #confirmation-icon {
+  font-family: "JetBrainsMono Nerd Font";
+  font-size: 20px;
+  color: #c4b5fd;
+}
+#waybar-confirmation #confirmation-title { font-size: 15px; font-weight: 600; }
+#waybar-confirmation #confirmation-body { color: #aaa1b9; margin-top: 12px; }
+#waybar-confirmation #confirmation-buttons { margin-top: 22px; }
+#waybar-confirmation button {
+  background: #211c2c;
+  color: #e4dfed;
+  border: 1px solid #383042;
+  border-radius: 8px;
+  padding: 8px 16px;
+  min-height: 18px;
+  box-shadow: none;
+  text-shadow: none;
+}
+#waybar-confirmation button:hover { background: #2d263a; }
+#waybar-confirmation button:focus { border-color: #a594c6; }
+#waybar-confirmation button.confirm-action {
+  background: #c4b5fd;
+  color: #201a2c;
+  border-color: #c4b5fd;
+}
+#waybar-confirmation button.confirm-action:hover { background: #d3c4ff; }
+#waybar-confirmation button.confirm-action.poweroff {
+  background: #ef9aa9;
+  color: #26171c;
+  border-color: #ef9aa9;
+}
+#waybar-confirmation button.confirm-action.poweroff:hover { background: #f4adba; }

@@ -1,0 +1,89 @@
+/* Graphite Lavender styling for GTK3 popup/context menus (also used by Electron/Chromium). */
+menu,
+.menu,
+.context-menu {
+  background-color: #1c1926;
+  background-image: none;
+  color: #e1dbea;
+  border: 1px solid #393340;
+  box-shadow: none;
+}
+
+menu menuitem,
+.menu menuitem,
+.context-menu menuitem {
+  background-color: transparent;
+  background-image: none;
+  color: #e1dbea;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+menu menuitem label,
+.menu menuitem label,
+.context-menu menuitem label {
+  color: #e1dbea;
+}
+
+menu menuitem label.accelerator,
+.menu menuitem label.accelerator,
+.context-menu menuitem label.accelerator {
+  color: #a49caf;
+}
+
+menu menuitem:hover,
+menu menuitem:selected,
+.menu menuitem:hover,
+.menu menuitem:selected,
+.context-menu menuitem:hover,
+.context-menu menuitem:selected {
+  background-color: #302b3c;
+  background-image: none;
+  color: #f1eafa;
+  box-shadow: none;
+}
+
+menu menuitem:hover label,
+menu menuitem:selected label,
+menu menuitem label:hover,
+menu menuitem label:selected,
+.menu menuitem:hover label,
+.menu menuitem:selected label,
+.context-menu menuitem:hover label,
+.context-menu menuitem:selected label {
+  color: #f1eafa;
+}
+
+menu menuitem:hover label.accelerator,
+menu menuitem:selected label.accelerator,
+menu menuitem label.accelerator:hover,
+menu menuitem label.accelerator:selected,
+.menu menuitem:hover label.accelerator,
+.menu menuitem:selected label.accelerator,
+.context-menu menuitem:hover label.accelerator,
+.context-menu menuitem:selected label.accelerator {
+  color: #c4b5fd;
+}
+
+menu menuitem:disabled,
+menu menuitem:disabled label,
+menu menuitem label:disabled,
+.menu menuitem:disabled,
+.menu menuitem:disabled label,
+.context-menu menuitem:disabled,
+.context-menu menuitem:disabled label {
+  color: #746c83;
+  background-color: transparent;
+  background-image: none;
+}
+
+menu separator,
+menu separator.horizontal,
+.menu separator,
+.menu separator.horizontal,
+.context-menu separator,
+.context-menu separator.horizontal {
+  background-color: #393340;
+  background-image: none;
+  color: #393340;
+}

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Keep a session-local MRU list of Sway window IDs."""
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+
+
+def report(message):
+    print(f"window-history: {message}", file=sys.stderr, flush=True)
+
+
+def window_id(node):
+    value = node.get("id")
+    if type(value) is not int or value <= 0:
+        return None
+    if node.get("type") not in ("con", "floating_con"):
+        return None
+    if not any(node.get(key) is not None for key in ("app_id", "window", "pid")):
+        return None
+    return value
+
+
+def focus_order(node):
+    """Use the compositor's hierarchical focus order as the initial fallback."""
+    if window_id(node) is not None:
+        yield node
+    children = node.get("nodes", []) + node.get("floating_nodes", [])
+    by_id = {child.get("id"): child for child in children}
+    ordered = []
+    seen = set()
+    for child_id in node.get("focus", []):
+        if child_id in by_id and child_id not in seen:
+            ordered.append(by_id[child_id])
+            seen.add(child_id)
+    ordered.extend(child for child in children if child.get("id") not in seen)
+    for child in ordered:
+        yield from focus_order(child)
+
+
+def write_history(path, ids):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=path.name + ".", suffix=".tmp", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump({"ids": ids}, stream, separators=(",", ":"))
+            stream.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def main():
+    socket = os.environ.get("SWAYSOCK")
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not socket or not runtime:
+        report("SWAYSOCK and XDG_RUNTIME_DIR must be set")
+        return 1
+    token = hashlib.sha256(socket.encode()).hexdigest()[:16]
+    directory = Path(runtime) / "sway-rice"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    history_path = directory / f"history-{token}.json"
+    switcher_state = directory / f"switcher-{token}.json"
+    cycle_state = directory / f"cycle-{token}.json"
+    lock_path = directory / f"history-{token}.lock"
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+
+        # Subscribe first so focus changes during the initial tree query remain
+        # buffered in the pipe rather than being lost between the two requests.
+        process = subprocess.Popen(
+            ["swaymsg", "-r", "-m", "-t", "subscribe", '["window","workspace"]'],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            encoding="utf-8", bufsize=1,
+        )
+        stopping = False
+        repair_process = None
+        repair_requested = threading.Event()
+
+        def repair_if_needed():
+            if cycle_state.exists():
+                return
+            repair_requested.set()
+
+        def repair_worker():
+            nonlocal repair_process
+            helper = Path.home() / ".config/sway/scripts/window-switcher"
+            while True:
+                repair_requested.wait()
+                repair_requested.clear()
+                if stopping:
+                    return
+                if cycle_state.exists():
+                    continue
+                try:
+                    repair_process = subprocess.Popen(
+                        [str(helper), "--repair"], stdin=subprocess.DEVNULL,
+                    )
+                    repair_process.wait()
+                except OSError as error:
+                    report(f"could not start window-switcher repair: {error}")
+
+        def stop(_signum, _frame):
+            nonlocal stopping
+            stopping = True
+            repair_requested.set()
+            if process.poll() is None:
+                process.terminate()
+
+        for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(name, stop)
+
+        repair_thread = threading.Thread(target=repair_worker, daemon=True)
+        repair_thread.start()
+        try:
+            tree_result = subprocess.run(
+                ["swaymsg", "-r", "-t", "get_tree"],
+                capture_output=True, text=True, encoding="utf-8", timeout=5,
+            )
+            if stopping:
+                return 0
+            if tree_result.returncode:
+                if not Path(socket).exists():
+                    return 0
+                report(tree_result.stderr.strip() or "could not read the Sway tree")
+                return 1
+            nodes = list(focus_order(json.loads(tree_result.stdout)))
+            ids = list(dict.fromkeys(window_id(node) for node in nodes))
+            focused = [window_id(node) for node in nodes if node.get("focused")]
+            ids = focused + [value for value in ids if value not in focused]
+            write_history(history_path, ids)
+            repair_if_needed()
+
+            for line in process.stdout:
+                if stopping:
+                    break
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    report("ignored a malformed IPC event")
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if event.get("success") is False:
+                    report("Sway rejected the window subscription")
+                    return 1
+                node = event.get("container")
+                change = event.get("change")
+                if isinstance(node, dict):
+                    # A closing view may already have lost its app metadata.
+                    value = node.get("id") if change == "close" else window_id(node)
+                    if type(value) is int and value > 0:
+                        updated = ids
+                        if change == "focus" and not cycle_state.exists():
+                            updated = [value] + [item for item in ids if item != value]
+                        elif change == "close":
+                            updated = [item for item in ids if item != value]
+                        elif change == "new" and value not in ids:
+                            updated = ids + [value]
+                        if updated != ids:
+                            ids = updated
+                            write_history(history_path, ids)
+                    # Coalesce events, including those received during a repair.
+                    if change in {"new", "focus", "close", "move", "fullscreen_mode", "floating"}:
+                        repair_if_needed()
+                elif change == "focus" and isinstance(event.get("current"), dict):
+                    # Workspace changes can leave a borrowed overlay behind.
+                    repair_if_needed()
+
+            # Closing the Sway IPC connection is the normal end of the session.
+            return 0
+        finally:
+            stopping = True
+            repair_requested.set()
+            repair_thread.join(timeout=3)
+            if repair_process is not None and repair_process.poll() is None:
+                repair_process.terminate()
+            if process.poll() is None:
+                process.terminate()
+            try:
+                _, stderr = process.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                _, stderr = process.communicate()
+            if not stopping and Path(socket).exists() and process.returncode:
+                if stderr.strip():
+                    report(stderr.strip())
+    finally:
+        os.close(lock_fd)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        report(str(error))
+        raise SystemExit(1)

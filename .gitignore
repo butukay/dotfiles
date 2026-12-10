@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.backup*
+*.before-*
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
+backups/
+logs/
+*.log

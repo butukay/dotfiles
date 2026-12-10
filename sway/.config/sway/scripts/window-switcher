@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""MRU Alt+Tab, with temporary floating app overlays above CS2."""
+from pathlib import Path
+import fcntl
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+
+RUNTIME=Path(os.environ['XDG_RUNTIME_DIR'])/'sway-rice'
+RUNTIME.mkdir(mode=0o700,exist_ok=True)
+TOKEN=hashlib.sha256(os.environ['SWAYSOCK'].encode()).hexdigest()[:16]
+STATE=RUNTIME/f'switcher-{TOKEN}.json'
+HISTORY=RUNTIME/f'history-{TOKEN}.json'
+CYCLE=RUNTIME/f'cycle-{TOKEN}.json'
+HIDDEN=RUNTIME/f'bar-hidden-{TOKEN}'
+
+def write_json(path,data):
+    temporary=path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(data))
+    temporary.replace(path)
+
+def panel(action):
+    controller=Path.home()/'.config/sway/scripts/waybar-control'
+    if controller.exists():subprocess.run([str(controller),action],check=True)
+
+def ipc(*args):
+    value=json.loads(subprocess.check_output(['swaymsg','-r',*args],text=True))
+    if isinstance(value,list):
+        errors=[v.get('error','Sway command failed') for v in value if v.get('success') is False]
+        if errors:raise RuntimeError('; '.join(errors))
+    return value
+
+def windows():
+    result={}
+    def walk(node,workspace=None,output=None,parent=None):
+        if node.get('type')=='workspace':workspace=node.get('name')
+        if node.get('type')=='output':output=node.get('rect')
+        if node.get('app_id') or node.get('window') or node.get('pid'):
+            result[node['id']]={**node,'workspace':workspace,'output_rect':output,
+                                'parent_id':parent.get('id') if parent else None,
+                                'parent_layout':parent.get('layout') if parent else None,
+                                'siblings':[{'id':n['id'],'rect':n.get('rect'),'percent':n.get('percent')}
+                                            for n in parent.get('nodes',[])] if parent else []}
+        children=node.get('nodes',[])+node.get('floating_nodes',[])
+        ranks={v:i for i,v in enumerate(node.get('focus',[]))}
+        for child in sorted(children,key=lambda n:ranks.get(n['id'],999999)):
+            walk(child,workspace,output,node)
+    walk(ipc('-t','get_tree'))
+    return result
+
+def game(window):
+    props=window.get('window_properties') or {}
+    return any(str(v or '').lower() in {'cs2','steam_app_730'} for v in
+               [window.get('app_id'),props.get('class'),props.get('instance')])
+
+def floating(window):
+    return window.get('type')=='floating_con' or str(window.get('floating','')).endswith('_on')
+
+def command(identifier,text):
+    return ipc(f'[con_id={int(identifier)}] {text}')
+
+def active_workspace():
+    return next((w['name'] for w in ipc('-t','get_workspaces') if w.get('focused')),None)
+
+def sync_panel():
+    workspace=active_workspace()
+    visible_game=any(game(node) and node['workspace']==workspace
+                     and workspace!='__i3_scratch' for node in windows().values())
+    hide=STATE.exists() or visible_game
+    if hide!=HIDDEN.exists():panel('hide' if hide else 'show')
+
+def settled(identifier,minimum=.07,timeout=.45):
+    """Wait for late client geometry/decorations after changing floating state."""
+    start=time.monotonic();last=None;stable=start;node=None
+    while time.monotonic()-start<timeout:
+        node=windows().get(identifier)
+        if node is None:return None
+        value=(node['rect'],node.get('border'),node.get('current_border_width'))
+        now=time.monotonic()
+        if value!=last:last=value;stable=now
+        if now-start>=minimum and now-stable>=.035:return node
+        time.sleep(.012)
+    return node
+
+def set_geometry(identifier,rect):
+    """Fit the measured outer rectangle, including CSD/SSD offsets.
+
+    Wayland clients can acknowledge an old configure during a floating/border
+    transition. A normal border can also move the reported view rectangle by
+    its titlebar height. Verify the resulting rectangle rather than reusing
+    outer dimensions as unverified resize/move command arguments.
+    """
+    desired={k:int(rect[k]) for k in ('x','y','width','height')}
+    node=settled(identifier)
+    if node is None:return
+    width=desired['width'];height=desired['height']
+    for attempt in range(3):
+        if node['rect']['width']==desired['width'] and node['rect']['height']==desired['height']:break
+        command(identifier,f'resize set width {max(1,width)} px height {max(1,height)} px')
+        node=settled(identifier)
+        if node is None:return
+        actual=node['rect']
+        dw=desired['width']-actual['width'];dh=desired['height']-actual['height']
+        if not dw and not dh:break
+        width+=dw;height+=dh
+    x=desired['x'];y=desired['y']
+    for attempt in range(3):
+        if node['rect']['x']==desired['x'] and node['rect']['y']==desired['y']:break
+        command(identifier,f'move absolute position {x} {y}')
+        node=settled(identifier)
+        if node is None:return
+        actual=node['rect'];dx=desired['x']-actual['x'];dy=desired['y']-actual['y']
+        if not dx and not dy:break
+        x+=dx;y+=dy
+    return node
+
+def restore_tiling(record):
+    """Keep the original flat tiling order when a temporary overlay returns."""
+    identifier=record['id']
+    command(identifier,'floating disable')
+    node=settled(identifier)
+    if not node:return
+    siblings=record.get('tiling',{}).get('siblings',[])
+    original=[n['id'] for n in siblings]
+    if not original:return
+    current=windows()
+    parent=current[identifier].get('parent_id')
+    # Closed/reparented siblings cannot safely be rearranged into an old tree.
+    if any(i not in current or current[i].get('parent_id')!=parent for i in original):return
+    actual=[n['id'] for n in current[identifier].get('siblings',[])]
+    wanted=[i for i in original if i in actual]+[i for i in actual if i not in original]
+    for index,want in enumerate(wanted):
+        if actual[index]==want:continue
+        other=actual[index]
+        command(want,f'swap container with con_id {other}')
+        other_index=actual.index(want)
+        actual[index],actual[other_index]=actual[other_index],actual[index]
+    layout=record.get('tiling',{}).get('parent_layout')
+    if layout not in {'splith','splitv'}:return
+    axis='width' if layout=='splith' else 'height'
+    direction='right' if layout=='splith' else 'down'
+    current=windows()
+    before=sum(n['rect'][axis] for n in siblings)
+    after=sum(current[n['id']]['rect'][axis] for n in siblings)
+    if abs(before-after)>max(4,len(siblings)):return
+    # Adjust successive trailing edges, leaving already restored siblings fixed.
+    # A plain `resize set width` would redistribute space on both sides.
+    for sibling in siblings[:-1]:
+        current=windows().get(sibling['id'])
+        if not current:continue
+        delta=sibling['rect'][axis]-current['rect'][axis]
+        if delta:
+            command(sibling['id'],f'resize {"grow" if delta>0 else "shrink"} {direction} {abs(delta)} px')
+            settled(sibling['id'],minimum=.035,timeout=.2)
+
+def ordered(tree,workspace=None):
+    try:ids=json.loads(HISTORY.read_text())['ids']
+    except (FileNotFoundError,ValueError,KeyError):ids=[]
+    ids=[i for i in ids if i in tree]
+    ids.extend(i for i in tree if i not in ids)
+    if workspace is not None:return [i for i in ids if tree[i]['workspace']==workspace]
+    return [i for i in ids if tree[i]['workspace']!='__i3_scratch' or game(tree[i])]
+
+def capture(node):
+    record={k:node.get(k) for k in ['id','workspace','border','current_border_width','fullscreen_mode','output_rect']}
+    record['floating']=floating(node)
+    if node.get('fullscreen_mode'):
+        command(node['id'],'fullscreen disable')
+        # Let the client acknowledge its restored windowed size before a new resize.
+        time.sleep(.12)
+    # Sway restores saved floating geometry when fullscreen is disabled.
+    current=settled(node['id'])
+    record['rect']=current['rect']
+    record['window_rect']=current.get('window_rect')
+    record['deco_rect']=current.get('deco_rect')
+    if not record['floating']:
+        record['tiling']={k:current.get(k) for k in ('parent_id','parent_layout','siblings')}
+    return record
+
+def restore_one(record):
+    identifier=record['id']
+    tree=windows()
+    if identifier not in tree:return
+    if tree[identifier]['workspace']=='__i3_scratch':command(identifier,'scratchpad show')
+    command(identifier,'fullscreen disable')
+    command(identifier,'floating enable')
+    border=record.get('border')
+    if border in {'pixel','normal'}:
+        command(identifier,f'border {border} {int(record.get("current_border_width") or 0)}')
+    elif border in {'none','csd'}:command(identifier,f'border {border}')
+    if record['floating']:
+        rect=record['rect']
+        set_geometry(identifier,rect)
+        if record.get('fullscreen_mode'):time.sleep(.05)
+    # Moving floating geometry can attach it to the output's active workspace.
+    # Return it to its original workspace after placing it.
+    if record['workspace'] and record['workspace']!='__i3_scratch' and windows()[identifier]['workspace']!=record['workspace']:
+        command(identifier,'move container to workspace '+json.dumps(record['workspace']))
+    if not record['floating']:restore_tiling(record)
+    mode=record.get('fullscreen_mode',0)
+    if mode==1:command(identifier,'fullscreen enable')
+    elif mode==2:command(identifier,'fullscreen enable global')
+
+def restore(data,focus=None,prefer_game=False):
+    restore_one(data['target'])
+    restore_one(data['game'])
+    tree=windows()
+    identifier=data['game']['id']
+    if (prefer_game and identifier in tree
+            and tree[identifier]['workspace']==active_workspace()
+            and tree[identifier]['workspace']!='__i3_scratch'):
+        focus=identifier
+    if focus in tree and tree[focus]['workspace']==active_workspace():
+        command(focus,'focus')
+    STATE.unlink(missing_ok=True)
+    if not CYCLE.exists():sync_panel()
+    return focus
+
+def place_target(g,t):
+    if t['workspace']!=g['workspace']:
+        raise RuntimeError('Overlay windows must belong to the same workspace')
+    screen=g['output_rect']
+    command(t['id'],'fullscreen disable, floating enable')
+    # Leave the same outer margin as ordinary tiled windows, including titles.
+    margin=min(22,max(0,min(screen['width'],screen['height'])//8))
+    available_width=max(1,screen['width']-2*margin)
+    available_height=max(1,screen['height']-2*margin)
+    max_width=min(available_width,max(300,int(screen['width']*.72)))
+    max_height=min(available_height,max(200,int(screen['height']*.76)))
+    width=min(t['rect']['width'],max_width) if t['floating'] else max_width
+    height=min(t['rect']['height'],max_height) if t['floating'] else max_height
+    rect={'x':screen['x']+(screen['width']-width)//2,
+          'y':screen['y']+(screen['height']-height)//2,
+          'width':width,'height':height}
+    actual=set_geometry(t['id'],rect)
+    if actual:
+        # Respect a client's minimum size while keeping its actual frame in view.
+        actual_rect=actual['rect'];w=actual_rect['width'];h=actual_rect['height']
+        if w>available_width or h>available_height:
+            actual=set_geometry(t['id'],{'x':screen['x']+margin,'y':screen['y']+margin,
+                                        'width':min(w,available_width),'height':min(h,available_height)})
+        if actual:
+            r=actual['rect']
+            x=max(screen['x']+margin,min(r['x'],screen['x']+screen['width']-margin-r['width']))
+            y=max(screen['y']+margin,min(r['y'],screen['y']+screen['height']-margin-r['height']))
+            if (x,y)!=(r['x'],r['y']):actual=set_geometry(t['id'],{**r,'x':x,'y':y})
+    if actual:
+        r=actual['rect']
+        fits=(r['x']>=screen['x']+margin and r['y']>=screen['y']+margin
+              and r['x']+r['width']<=screen['x']+screen['width']-margin
+              and r['y']+r['height']<=screen['y']+screen['height']-margin)
+        if not fits:
+            # Let overlay()/activate() restore both windows and remove STATE.
+            raise RuntimeError('Окно не помещается в рабочую область. Переключение отменено.')
+    command(t['id'],'focus')
+
+def overlay(game_node,target_node):
+    if game_node['workspace']!=target_node['workspace']:return
+    data={}
+    try:
+        panel('hide')
+        data['game']=capture(game_node)
+        data['target']=capture(target_node)
+        write_json(STATE,data)
+        g=data['game'];t=data['target'];screen=g['output_rect']
+        command(g['id'],'floating enable, border pixel 0')
+        command(g['id'],f'resize set width {screen["width"]} px height {screen["height"]} px')
+        command(g['id'],f'move absolute position {screen["x"]} {screen["y"]}')
+        place_target(g,t)
+    except Exception:
+        if 'target' in data:restore_one(data['target'])
+        if 'game' in data:
+            restore_one(data['game'])
+            if data['game']['id'] in windows():command(data['game']['id'],'focus')
+        STATE.unlink(missing_ok=True)
+        if not CYCLE.exists():sync_panel()
+        raise
+
+def activate(selected,context=None):
+    tree=windows()
+    if selected not in tree:return
+    try:data=json.loads(STATE.read_text())
+    except (FileNotFoundError,ValueError):data=None
+    if data and selected==data['target']['id']:
+        command(selected,'focus')
+        return
+    if data and selected!=data['game']['id'] and not game(tree[selected]) and data['game']['id'] in tree and tree[selected]['workspace']==data['game']['workspace']:
+        # Keep the game as a borderless background while cycling app previews.
+        restore_one(data['target'])
+        try:
+            data['target']=capture(windows()[selected])
+            write_json(STATE,data)
+            place_target(data['game'],data['target'])
+        except Exception:
+            restore(data,focus=data['game']['id'])
+            raise
+        return
+    if data:
+        context=data['game']['id']
+        restore(data)
+        tree=windows()
+    if selected not in tree:return
+    target=tree[selected]
+    if game(target):
+        if target['workspace']=='__i3_scratch':
+            subprocess.run(['/home/butukay/.config/sway/scripts/toggle-cs2'],check=True)
+        else:command(selected,'focus')
+    elif context in tree and game(tree[context]) and tree[context]['workspace']==target['workspace'] and tree[context]['workspace']!='__i3_scratch':
+        overlay(tree[context],target)
+    else:command(selected,'focus')
+
+def cycle_step(tree,focused,data):
+    try:cycle=json.loads(CYCLE.read_text())
+    except (FileNotFoundError,ValueError):cycle=None
+    if cycle is None:
+        workspace=active_workspace()
+        # Finish any borrowed-window overlay left by the older global switcher.
+        if data and (data['target']['workspace']!=data['game']['workspace'] or data['game']['workspace']!=workspace):
+            restore(data,focus=data['game']['id'] if focused==data['target']['id'] else focused)
+            data=None
+            tree=windows()
+            focused=next((i for i,n in tree.items() if n.get('focused')),None)
+            workspace=active_workspace()
+        ids=ordered(tree,workspace)
+        if len(ids)<2:return
+        origin=focused if focused in ids else ids[0]
+        ids=[origin]+[i for i in ids if i!=origin]
+        context=data['game']['id'] if data else (origin if game(tree[origin]) else None)
+        cycle={'ids':ids,'origin':origin,'selected':origin,'game_id':context,'workspace':workspace}
+        write_json(CYCLE,cycle)
+        logfile=Path.home()/'.local/state/labwc-rice/alt-tab-observer.log'
+        logfile.parent.mkdir(parents=True,exist_ok=True)
+        with logfile.open('a') as log:
+            subprocess.Popen([str(Path.home()/'.config/sway/scripts/alt-tab-observer')],
+                             stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
+                             start_new_session=True)
+    workspace=cycle.get('workspace') or active_workspace()
+    cycle['workspace']=workspace
+    ids=[i for i in cycle['ids'] if i in tree and tree[i]['workspace']==workspace]
+    if not ids:
+        CYCLE.unlink(missing_ok=True)
+        return
+    index=ids.index(cycle['selected']) if cycle['selected'] in ids else 0
+    index=(index+(-1 if '--reverse' in sys.argv else 1))%len(ids)
+    selected=ids[index]
+    cycle['ids']=ids
+    cycle['selected']=selected
+    if game(tree[selected]):cycle['game_id']=selected
+    write_json(CYCLE,cycle)
+    activate(selected,context=cycle.get('game_id'))
+
+def cycle_end(cancel=False):
+    try:cycle=json.loads(CYCLE.read_text())
+    except (FileNotFoundError,ValueError):return
+    selected=cycle['origin'] if cancel else cycle['selected']
+    if cancel:activate(selected,context=cycle.get('game_id'))
+    tree=windows()
+    workspace=cycle.get('workspace') or active_workspace()
+    ids=[i for i in cycle['ids'] if i in tree and tree[i]['workspace']==workspace]
+    if selected not in ids:
+        selected=cycle.get('game_id') if cycle.get('game_id') in ids else next(iter(ids),None)
+    if STATE.exists():
+        data=json.loads(STATE.read_text())
+        if data['game']['id'] not in tree or data['target']['id'] not in tree:
+            selected=restore(data,focus=selected,prefer_game=data['target']['id'] not in tree)
+            tree=windows()
+    if selected is not None:
+        global_ids=ids+[i for i in ordered(tree) if i not in ids]
+        write_json(HISTORY,{'ids':[selected]+[i for i in global_ids if i!=selected]})
+    if selected in tree:command(selected,'focus')
+    sync_panel()
+    # Commit completion only after focus, overlay cleanup and bar visibility.
+    CYCLE.unlink(missing_ok=True)
+
+def choose(tree,ids,focused):
+    candidates=[i for i in ids if i!=focused]
+    if not candidates:return None
+    rows=[]
+    for identifier in candidates:
+        node=tree[identifier];props=node.get('window_properties') or {}
+        app=node.get('app_id') or props.get('class') or 'Окно'
+        title=' '.join(str(node.get('name') or app).split())[:100]
+        workspace=node.get('workspace')
+        rows.append(f'{app}  ·  {title}  [{workspace}]')
+    result=subprocess.run(['fuzzel','--dmenu','--index','--no-icons','--width=72',
+                           '--lines=10','--minimal-lines','--prompt=Окна ❯ '],
+                          input='\n'.join(rows)+'\n',capture_output=True,text=True)
+    if result.returncode:return None
+    index=int(result.stdout.strip())
+    return candidates[index] if 0<=index<len(candidates) else None
+
+def main():
+    repair='--repair' in sys.argv
+    if repair:time.sleep(.12)
+    with (RUNTIME/f'switcher-{TOKEN}.lock').open('w') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX | (fcntl.LOCK_NB if repair else 0))
+        except BlockingIOError:return
+        try:data=json.loads(STATE.read_text())
+        except (FileNotFoundError,ValueError):data=None
+        tree=windows()
+        focused=next((i for i,n in tree.items() if n.get('focused')),None)
+        if repair:
+            if CYCLE.exists():return
+            if data:
+                g=data['game'];t=data['target']
+                current=tree.get(focused,{})
+                if g['id'] not in tree or t['id'] not in tree or focused==g['id'] or tree.get(g['id'],{}).get('workspace')!=g['workspace'] or tree.get(t['id'],{}).get('workspace')!=g['workspace'] or (focused is not None and current.get('workspace')!=g['workspace']):
+                    restore(data,focus=focused,prefer_game=t['id'] not in tree)
+            sync_panel()
+            return
+        if '--cycle-step' in sys.argv:
+            cycle_step(tree,focused,data)
+            return
+        if '--cycle-end' in sys.argv or '--cycle-cancel' in sys.argv:
+            cycle_end(cancel='--cycle-cancel' in sys.argv)
+            return
+        if '--finish-overlay' in sys.argv:
+            if data:restore(data,focus=focused)
+            return
+        ids=ordered(tree,active_workspace())
+        if '--menu' in sys.argv:
+            selected=choose(tree,ids,focused)
+            if selected is None:return
+        elif data:
+            restore(data,focus=data['game']['id'])
+            return
+        else:selected=next((i for i in ids if i!=focused),None)
+        if selected is None:return
+        context=data['game']['id'] if data else focused
+        if data:restore(data)
+        tree=windows()
+        if selected not in tree:return
+        target=tree[selected]
+        if game(target):
+            if target['workspace']=='__i3_scratch':
+                subprocess.run(['/home/butukay/.config/sway/scripts/toggle-cs2'],check=True)
+            else:command(selected,'focus')
+        elif context in tree and game(tree[context]) and tree[context]['workspace']==target['workspace'] and tree[context]['workspace']!='__i3_scratch':
+            overlay(tree[context],target)
+        else:command(selected,'focus')
+
+if __name__=='__main__':
+    try:main()
+    except Exception as error:
+        if '--repair' not in sys.argv:
+            subprocess.run(['notify-send','-a','Sway','Переключение окон',str(error)],check=False)
+        print(error,file=sys.stderr)
+        raise

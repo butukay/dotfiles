@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+if zenity --question --title='Sway' --text='Завершить сессию Sway и вернуться к выбору сессии?' --ok-label='Выйти' --cancel-label='Отмена'; then
+    swaymsg -q exit
+fi

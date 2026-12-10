@@ -1,0 +1,170 @@
+* {
+  font-family: "Adwaita Sans", "JetBrainsMono Nerd Font", sans-serif;
+  font-size: 12px;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+window#waybar.waybar-settings {
+  background: transparent;
+  color: #e4dfed;
+  border: none;
+}
+
+#settings {
+  background: #14121b;
+  border: 1px solid #332d40;
+  border-radius: 12px;
+  padding: 14px 15px;
+}
+
+#header {
+  margin-bottom: 12px;
+}
+
+#custom-settings-title {
+  font-family: "Adwaita Sans", sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 2px 0;
+  min-width: 284px;
+}
+
+#custom-settings-close {
+  color: #8f869f;
+  font-size: 14px;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 6px;
+}
+
+#custom-settings-close:hover {
+  color: #e4dfed;
+  background: #302b3c;
+}
+
+#volume, #microphone { min-height: 20px; }
+#microphone { margin-top: 8px; }
+
+#pulseaudio, #wireplumber {
+  color: #d9d2e4;
+  padding: 0;
+}
+
+#pulseaudio:not(.value), #wireplumber:not(.value) { min-width: 252px; }
+#pulseaudio.value, #wireplumber.value {
+  font-family: "JetBrainsMono Nerd Font";
+  min-width: 56px;
+  color: #c4b5fd;
+}
+
+#pulseaudio.muted, #wireplumber.muted {
+  color: #a49caf;
+}
+
+#pulseaudio:hover, #wireplumber:hover {
+  color: #c4b5fd;
+}
+
+#pulseaudio-slider {
+  min-width: 296px;
+  min-height: 20px;
+  /* GTK centers the 12px handle on the ends of the track. */
+  padding: 4px 6px;
+  margin: 5px 0 0;
+}
+
+#pulseaudio-slider trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background: #302a3b;
+}
+
+#pulseaudio-slider highlight {
+  min-height: 4px;
+  border-radius: 2px;
+  background: #c4b5fd;
+}
+
+#pulseaudio-slider slider {
+  min-width: 12px;
+  min-height: 12px;
+  margin: -4px 0;
+  border-radius: 6px;
+  background: #e4dcff;
+}
+
+#pulseaudio-slider slider:hover {
+  background: #f0eaff;
+}
+
+#actions {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #292432;
+}
+
+#custom-settings-poweroff,
+#custom-settings-reboot,
+#custom-settings-exit {
+  font-family: "Adwaita Sans", "JetBrainsMono Nerd Font", sans-serif;
+  font-size: 11px;
+  color: #cfc6df;
+  background: transparent;
+  border: none;
+  min-width: 100px;
+  min-height: 34px;
+  padding: 0;
+  margin: 0;
+  border-radius: 6px;
+}
+
+#custom-settings-poweroff,
+#custom-settings-reboot { margin-right: 4px; }
+
+#custom-settings-poweroff:hover {
+  color: #ef9aa9;
+  background: #2b1c26;
+}
+
+#custom-settings-reboot:hover,
+#custom-settings-exit:hover {
+  color: #c4b5fd;
+  background: #211b2c;
+}
+
+tooltip, menu {
+  background: #14121b;
+  color: #e4dfed;
+  border: 1px solid #393340;
+  border-radius: 10px;
+  padding: 6px;
+}
+
+tooltip label {
+  padding: 5px;
+}
+
+menuitem {
+  font-family: "Adwaita Sans", sans-serif;
+  padding: 9px 12px;
+  border-radius: 6px;
+}
+
+menuitem:hover {
+  background: #35303f;
+  color: #e4dfed;
+}
+
+menuitem:disabled {
+  color: #a49caf;
+}
+
+separator {
+  background: #393340;
+  min-height: 1px;
+  margin: 4px 8px;
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkMenu" id="menu">
+    <child><object class="GtkMenuItem"><property name="label">Завершить сессию Sway?</property><property name="sensitive">False</property></object></child>
+    <child><object class="GtkSeparatorMenuItem"/></child>
+    <child><object class="GtkMenuItem" id="confirm"><property name="label">Да, выйти</property></object></child>
+    <child><object class="GtkMenuItem" id="cancel"><property name="label">Отмена</property></object></child>
+  </object>
+</interface>

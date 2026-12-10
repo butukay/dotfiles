@@ -1,0 +1,87 @@
+* {
+  font-family: "Adwaita Sans", "JetBrainsMono Nerd Font", sans-serif;
+  font-size: 13px;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+window#waybar {
+  background: transparent;
+  color: #e4dfed;
+  border: none;
+}
+
+window#waybar > box {
+  background: #14121b;
+  border: 1px solid #393340;
+  border-radius: 12px;
+}
+
+tooltip {
+  background: #1c1926;
+  color: #e4dfed;
+  border: 1px solid #393340;
+  border-radius: 10px;
+}
+tooltip label { padding: 8px 10px; }
+
+#custom-launcher {
+  font-family: "JetBrainsMono Nerd Font";
+  font-size: 20px;
+  color: #c4b5fd;
+  padding: 0 14px;
+  margin: 4px 2px 4px 4px;
+  border-radius: 7px;
+}
+#custom-launcher:hover { background: #302b3c; }
+
+#workspaces { padding: 0 5px; }
+#workspaces button {
+  font-family: "JetBrainsMono Nerd Font";
+  color: #a49caf;
+  background: transparent;
+  padding: 0 8px;
+  margin: 6px 2px;
+  min-width: 10px;
+  border-radius: 6px;
+}
+#workspaces button.persistent:not(.visible) { color: #8e859f; }
+#workspaces button.visible, #workspaces button.focused { background: #35303f; color: #c4b5fd; }
+#workspaces button:hover { background: #302b3c; color: #e4dfed; }
+#workspaces button.focused:hover { background: #3d354c; color: #d3c4ff; }
+#workspaces button.urgent { background: #ef9aa9; color: #201a2c; }
+
+#window { padding: 0 12px; color: #b7afc4; }
+#clock { font-family: "Adwaita Sans", sans-serif; padding: 0 18px; color: #b7afc4; }
+#mode { background: #35303f; color: #c4b5fd; padding: 0 10px; margin: 6px; border-radius: 6px; }
+
+.modules-right { padding-right: 7px; }
+#custom-stats, #network, #pulseaudio, #language, #custom-settings {
+  color: #b7afc4;
+  padding: 0 9px;
+  margin: 5px 1px;
+  border-radius: 7px;
+}
+#custom-stats, #network, #custom-settings {
+  font-family: "JetBrainsMono Nerd Font";
+  font-size: 15px;
+}
+#pulseaudio { font-family: "JetBrainsMono Nerd Font"; }
+#language { font-family: "JetBrainsMono Nerd Font"; color: #a49caf; }
+#custom-stats:hover, #network:hover, #pulseaudio:hover, #language:hover, #custom-settings:hover { background: #302b3c; color: #e4dfed; }
+#custom-settings { padding: 0 10px; }
+#custom-settings:hover { color: #c4b5fd; }
+#custom-settings.active { background: #30283f; color: #d3c4ff; }
+#custom-settings.active:hover { background: #3a304b; color: #ded2ff; }
+
+#cpu, #memory {
+  font-family: "JetBrainsMono Nerd Font";
+  font-size: 11px;
+  color: #a49caf;
+  padding: 0 7px;
+}
+#pulseaudio.muted{ color: #8e859f; }
+#network.disconnected{ color: #ef9aa9; }

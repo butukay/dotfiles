@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Select a persistent Sway monitor profile and reload the current session."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def reload_sway():
+    result = subprocess.run(
+        ["swaymsg", "-r", "reload"], check=True, capture_output=True,
+        text=True, timeout=20,
+    )
+    reply = json.loads(result.stdout)
+    if not reply or not all(item.get("success") for item in reply):
+        raise RuntimeError(result.stdout.strip())
+
+
+def main():
+    profile = sys.argv[1] if len(sys.argv) == 2 else "status"
+    if len(sys.argv) > 2 or profile not in {"single", "dual", "status"}:
+        sys.exit("Usage: display-profile [single|dual|status]")
+    directory = Path(__file__).resolve().parent.parent / "outputs"
+    current = directory / "current.conf"
+    if profile == "status":
+        print(current.resolve(strict=True).stem)
+        return
+    # Verify IPC access before changing the saved profile.
+    subprocess.run(
+        ["swaymsg", "-r", "-t", "get_version"], check=True,
+        stdout=subprocess.DEVNULL, timeout=5,
+    )
+    previous = current.readlink()
+    temporary = directory / f".current-{os.getpid()}.conf"
+    try:
+        temporary.symlink_to(f"{profile}.conf")
+        temporary.replace(current)
+        try:
+            reload_sway()
+        except Exception:
+            temporary.symlink_to(previous)
+            temporary.replace(current)
+            reload_sway()
+            raise
+    finally:
+        temporary.unlink(missing_ok=True)
+    print(f"Sway display profile: {profile}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as error:
+        sys.exit(f"display-profile: {error}")

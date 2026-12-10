@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Supervise this Sway session's panel and restore visibility on output reconnect."""
+from pathlib import Path
+import fcntl
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+
+def main():
+    socket = os.environ.get('SWAYSOCK', '')
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    if not socket or not runtime:
+        raise RuntimeError('SWAYSOCK and XDG_RUNTIME_DIR are required')
+    panel_dir = Path(runtime) / 'sway-rice'
+    panel_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    token = hashlib.sha256(socket.encode()).hexdigest()[:16]
+    pid_file = panel_dir / f'waybar-{Path(socket).name}.pid'
+    hidden = panel_dir / f'bar-hidden-{token}'
+    manual_hidden = panel_dir / f'bar-manual-hidden-{token}'
+    switching = panel_dir / f'switcher-{token}.json'
+    config = Path.home() / '.config/sway/waybar/config'
+    style = Path.home() / '.config/sway/waybar/style.css'
+
+    process = subprocess.Popen(
+        ['waybar', '--config', str(config), '--style', str(style)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, bufsize=1,
+    )
+    temporary = pid_file.with_name(f'{pid_file.name}.{os.getpid()}.new')
+    temporary.write_text(f'{process.pid}\n')
+    temporary.replace(pid_file)
+    ready = threading.Event()
+
+    def forward_output():
+        assert process.stdout is not None
+        configured_outputs = set()
+        for line in process.stdout:
+            if 'Bar removed from output: ' in line:
+                configured_outputs.discard(line.rsplit('Bar removed from output: ', 1)[1].strip())
+            elif 'Bar configured' in line and ' for output: ' in line:
+                output = line.rsplit(' for output: ', 1)[1].strip()
+                if output not in configured_outputs:
+                    configured_outputs.add(output)
+                    ready.set()
+            try:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            except (BrokenPipeError, OSError):
+                pass
+
+    reader = threading.Thread(target=forward_output, daemon=True)
+    reader.start()
+
+    def stop(signum, _frame):
+        if process.poll() is None:
+            try:
+                process.send_signal(signum)
+            except ProcessLookupError:
+                pass
+
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, stop)
+    try:
+        # start_hidden also applies to each surface recreated after a monitor
+        # reconnect. Restore its visibility every time, not just at startup.
+        while process.poll() is None:
+            if not ready.wait(timeout=0.5):
+                continue
+            ready.clear()
+            handler_ready = False
+            deadline = time.monotonic() + 2
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    status = (Path('/proc') / str(process.pid) / 'status').read_text()
+                    caught = next(int(line.split()[1], 16) for line in status.splitlines() if line.startswith('SigCgt:'))
+                    handler_ready = bool(caught & (1 << (signal.SIGUSR2 - 1)))
+                except (OSError, StopIteration):
+                    break
+                if handler_ready:
+                    break
+                time.sleep(0.02)
+            # Serialize with hide/show/reload so a reconnect cannot override
+            # an intentional hide by the window switcher or a game.
+            with (panel_dir / f'waybar-control-{token}.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if process.poll() is None and handler_ready and not hidden.exists() and not manual_hidden.exists() and not switching.exists():
+                    try:
+                        process.send_signal(signal.SIGUSR2)
+                    except ProcessLookupError:
+                        pass
+        return process.wait()
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        try:
+            if pid_file.read_text().strip() == str(process.pid):
+                pid_file.unlink()
+        except FileNotFoundError:
+            pass
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except (OSError, RuntimeError) as error:
+        print(f'Sway Waybar: {error}', file=sys.stderr)
+        raise SystemExit(1)

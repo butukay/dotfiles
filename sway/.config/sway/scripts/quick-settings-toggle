@@ -1,0 +1,44 @@
+#!/bin/bash
+# Signal the prepared popup directly; use the full controller for cold starts.
+set -u
+requested_mode=${1:-toggle}
+requested_action=${2:-}
+case "$requested_mode:$requested_action" in
+    toggle:|confirm:poweroff|confirm:reboot|confirm:exit) ;;
+    *) exit 2 ;;
+esac
+if [[ -n ${XDG_RUNTIME_DIR:-} && -n ${SWAYSOCK:-} ]]; then
+    control_path="$XDG_RUNTIME_DIR/sway-rice/quick-settings-${SWAYSOCK##*/}.control"
+    if [[ -r "$control_path" && -O "$control_path" ]]; then
+        target_pid= config_path= fast_allowed=
+        {
+            IFS= read -r target_pid
+            IFS= read -r config_path
+            IFS= read -r fast_allowed
+        } < "$control_path"
+        if [[ $target_pid =~ ^[0-9]+$ && $target_pid -gt 1 && $fast_allowed == 1 && -O /proc/$target_pid ]]; then
+            command_args=()
+            if mapfile -d '' -t command_args < "/proc/$target_pid/cmdline" 2>/dev/null; then
+                process_stat=
+                IFS= read -r process_stat < "/proc/$target_pid/stat" 2>/dev/null || true
+                if (( ${#command_args[@]} >= 4 )) &&
+                   [[ ${command_args[1]} == "$HOME/.config/sway/waybar/quick-settings-host.py" &&
+                      ${command_args[2]} == --config && ${command_args[3]} == "$config_path" &&
+                      $process_stat != *") Z "* ]]; then
+                    signal_name=USR1
+                    if [[ $requested_mode == confirm ]]; then
+                        printf '%s\n' "$requested_action" > "${config_path%.json}.request"
+                        signal_name=WINCH
+                    fi
+                    if kill -"$signal_name" "$target_pid" 2>/dev/null; then
+                        exit 0
+                    fi
+                fi
+            fi
+        fi
+    fi
+fi
+if [[ $requested_mode == confirm ]]; then
+    exec "$HOME/.config/sway/scripts/quick-settings" confirm "$requested_action"
+fi
+exec "$HOME/.config/sway/scripts/quick-settings" toggle

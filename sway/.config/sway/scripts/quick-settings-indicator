@@ -1,0 +1,29 @@
+#!/bin/bash
+# Event-driven Waybar class; no polling or heavyweight status command.
+set -u
+button_class=idle
+if [[ -n ${XDG_RUNTIME_DIR:-} && -n ${SWAYSOCK:-} ]]; then
+    control_path="$XDG_RUNTIME_DIR/sway-rice/quick-settings-${SWAYSOCK##*/}.control"
+    if [[ -r "$control_path" && -O "$control_path" ]]; then
+        target_pid= config_path=
+        { IFS= read -r target_pid; IFS= read -r config_path; } < "$control_path"
+        if [[ $target_pid =~ ^[0-9]+$ && $target_pid -gt 1 && -O /proc/$target_pid ]]; then
+            command_args=()
+            if mapfile -d '' -t command_args < "/proc/$target_pid/cmdline" 2>/dev/null; then
+                if (( ${#command_args[@]} >= 4 )) &&
+                   [[ ${command_args[1]} == "$HOME/.config/sway/waybar/quick-settings-host.py" &&
+                      ${command_args[2]} == --config && ${command_args[3]} == "$config_path" ]]; then
+                    state_path="${config_path%.json}.state.json"
+                    if [[ -r "$state_path" ]]; then
+                        state_json=$(< "$state_path")
+                        if [[ $state_json == *'"visible": true'* ||
+                              $state_json =~ \"confirmation\":\ \"(poweroff|reboot|exit)\" ]]; then
+                            button_class=active
+                        fi
+                    fi
+                fi
+            fi
+        fi
+    fi
+fi
+printf '{"text":"󰘮","class":"%s"}\n' "$button_class"

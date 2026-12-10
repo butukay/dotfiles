@@ -1,0 +1,178 @@
+# Graphite Lavender · Sway 1.12 · normal tiling session
+set $mod Mod4
+set $term foot
+set $menu /home/butukay/.local/bin/luch toggle
+set $rice /home/butukay/.config/sway
+
+# Solid background matching the dark violet application theme.
+output * bg "#14121b" solid_color
+# Monitor profiles: dual (BenQ left / Samsung right), single (original Samsung).
+include /home/butukay/.config/sway/outputs/current.conf
+output * adaptive_sync off
+
+input type:keyboard {
+    xkb_layout us,ru
+    xkb_options grp:win_space_toggle
+    repeat_delay 300
+    repeat_rate 35
+}
+input type:touchpad {
+    tap enabled
+    dwt enabled
+    natural_scroll enabled
+}
+
+font pango:Adwaita Sans 10
+default_border pixel 2
+default_floating_border normal 2
+title_align center
+titlebar_padding 10 5
+gaps inner 10
+# The inner gap also contributes to the outer edges: 10 + 8 = 18 px.
+gaps outer 8
+# Match mako's 12 px top inset below the area reserved for Waybar.
+gaps top 2
+smart_gaps off
+smart_borders off
+hide_edge_borders none
+focus_follows_mouse no
+mouse_warping none
+workspace_auto_back_and_forth no
+workspace_layout default
+default_orientation auto
+tiling_drag enable
+floating_modifier $mod normal
+
+#                         border   background text     indicator child-border
+client.focused            #9e8bc4 #282230 #e4dfed #c4b5fd #9e8bc4
+client.focused_inactive   #454050 #201e29 #aaa1bb #454050 #454050
+client.unfocused          #30303d #1a1922 #868195 #30303d #30303d
+client.urgent             #ef9aa9 #ef9aa9 #201a2c #ef9aa9 #ef9aa9
+
+# Keep normal application windows tiled. Dialogs, small utilities and the
+# terminal launched with Win+Enter float.
+for_window [app_id="^foot-floating$"] floating enable, resize set 1000 px 600 px, move position center
+for_window [window_type="dialog"] floating enable
+for_window [window_role="pop-up"] floating enable
+for_window [app_id="^(org\.pulseaudio\.pavucontrol|pavucontrol)$"] floating enable, resize set 850 550, move position center
+for_window [class="^Pavucontrol$"] floating enable, resize set 850 550, move position center
+for_window [app_id="^nm-connection-editor$"] floating enable, move position center
+for_window [class="^Nm-connection-editor$"] floating enable, move position center
+
+# --to-code keeps the letter shortcuts usable with the Russian layout.
+bindsym $mod+Return exec $term --app-id=foot-floating
+# luch-tap checks the 200 ms limit and suppresses Win + mouse without grabbing it.
+bindsym --release Super_L nop luch-tap-left
+bindsym --release Super_R nop luch-tap-right
+bindsym --to-code $mod+e exec thunar
+bindsym --to-code $mod+q kill
+bindsym --to-code $mod+Shift+r exec $rice/scripts/reload
+bindsym --to-code --no-repeat $mod+Shift+b exec $rice/scripts/waybar-control toggle
+bindsym $mod+comma exec $rice/scripts/menu
+bindsym --to-code $mod+Shift+e exec $rice/scripts/exit
+bindsym --to-code $mod+l exec swaylock --config $rice/swaylock.conf
+bindsym --inhibited --no-repeat $mod+Escape exec $rice/scripts/toggle-cs2
+bindsym --inhibited --no-repeat Mod1+Tab exec $rice/scripts/window-switcher --cycle-step
+bindsym --inhibited --no-repeat Mod1+Shift+Tab exec $rice/scripts/window-switcher --cycle-step --reverse
+
+# Focus and move tiled windows.
+bindsym $mod+Left focus left
+bindsym $mod+Down focus down
+bindsym $mod+Up focus up
+bindsym $mod+Right focus right
+bindsym $mod+Shift+Left move left
+bindsym $mod+Shift+Down move down
+bindsym $mod+Shift+Up move up
+bindsym $mod+Shift+Right move right
+bindsym --to-code $mod+h focus left
+bindsym --to-code $mod+j focus down
+bindsym --to-code $mod+k focus up
+bindsym --to-code $mod+Shift+h move left
+bindsym --to-code $mod+Shift+j move down
+bindsym --to-code $mod+Shift+k move up
+
+# Splits, tabs, fullscreen, and optional floating for the focused window.
+bindsym --to-code $mod+b splith
+bindsym --to-code $mod+v splitv
+# Win+W intentionally unassigned: avoid accidental tabbed layout.
+# Toggle floating; only size and center the window when it becomes floating.
+bindsym --to-code --no-repeat $mod+t fullscreen disable, floating toggle; [con_id=__focused__ floating] resize set 1000 px 600 px, move position center
+bindsym --to-code --no-repeat $mod+c fullscreen disable, floating enable, move position center
+bindsym --to-code $mod+Shift+t layout toggle split
+bindsym --to-code $mod+f fullscreen toggle
+bindsym $mod+Shift+space floating toggle
+bindsym $mod+Tab focus mode_toggle
+bindsym --to-code $mod+a focus parent
+
+# Workspace names are global in Sway. Keep 1–10 for Samsung; 11:1–20:10 are BenQ slots.
+set $samsung Samsung Electric Company Odyssey G60SF HNAY700209
+set $benq BNQ BenQ GL2580 L9H00203019
+workspace 1 output "$samsung" "$benq"
+workspace 2 output "$samsung" "$benq"
+workspace 3 output "$samsung" "$benq"
+workspace 4 output "$samsung" "$benq"
+workspace 5 output "$samsung" "$benq"
+workspace 6 output "$samsung" "$benq"
+workspace 7 output "$samsung" "$benq"
+workspace 8 output "$samsung" "$benq"
+workspace 9 output "$samsung" "$benq"
+workspace 10 output "$samsung" "$benq"
+workspace 11:1 output "$benq" "$samsung"
+workspace 12:2 output "$benq" "$samsung"
+workspace 13:3 output "$benq" "$samsung"
+workspace 14:4 output "$benq" "$samsung"
+workspace 15:5 output "$benq" "$samsung"
+workspace 16:6 output "$benq" "$samsung"
+workspace 17:7 output "$benq" "$samsung"
+workspace 18:8 output "$benq" "$samsung"
+workspace 19:9 output "$benq" "$samsung"
+workspace 20:10 output "$benq" "$samsung"
+
+bindsym --no-repeat $mod+1 exec $rice/scripts/workspace-on-output switch 1
+bindsym --no-repeat $mod+2 exec $rice/scripts/workspace-on-output switch 2
+bindsym --no-repeat $mod+3 exec $rice/scripts/workspace-on-output switch 3
+bindsym --no-repeat $mod+4 exec $rice/scripts/workspace-on-output switch 4
+bindsym --no-repeat $mod+5 exec $rice/scripts/workspace-on-output switch 5
+bindsym --no-repeat $mod+6 exec $rice/scripts/workspace-on-output switch 6
+bindsym --no-repeat $mod+7 exec $rice/scripts/workspace-on-output switch 7
+bindsym --no-repeat $mod+8 exec $rice/scripts/workspace-on-output switch 8
+bindsym --no-repeat $mod+9 exec $rice/scripts/workspace-on-output switch 9
+bindsym --no-repeat $mod+0 exec $rice/scripts/workspace-on-output switch 10
+bindsym --no-repeat $mod+Shift+1 exec $rice/scripts/workspace-on-output move 1
+bindsym --no-repeat $mod+Shift+2 exec $rice/scripts/workspace-on-output move 2
+bindsym --no-repeat $mod+Shift+3 exec $rice/scripts/workspace-on-output move 3
+bindsym --no-repeat $mod+Shift+4 exec $rice/scripts/workspace-on-output move 4
+bindsym --no-repeat $mod+Shift+5 exec $rice/scripts/workspace-on-output move 5
+bindsym --no-repeat $mod+Shift+6 exec $rice/scripts/workspace-on-output move 6
+bindsym --no-repeat $mod+Shift+7 exec $rice/scripts/workspace-on-output move 7
+bindsym --no-repeat $mod+Shift+8 exec $rice/scripts/workspace-on-output move 8
+bindsym --no-repeat $mod+Shift+9 exec $rice/scripts/workspace-on-output move 9
+bindsym --no-repeat $mod+Shift+0 exec $rice/scripts/workspace-on-output move 10
+
+bindsym $mod+minus scratchpad show
+bindsym $mod+Shift+minus move scratchpad
+bindsym --to-code $mod+s exec $rice/scripts/screenshot region
+bindsym Print exec $rice/scripts/screenshot screen
+
+bindsym --to-code $mod+Shift+c mode "resize"
+mode "resize" {
+    bindsym Left resize shrink width 40 px
+    bindsym Right resize grow width 40 px
+    bindsym Up resize shrink height 40 px
+    bindsym Down resize grow height 40 px
+    bindsym Return mode "default"
+    bindsym Escape mode "default"
+}
+
+bindsym --locked XF86AudioRaiseVolume exec wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+bindsym --locked XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+bindsym --locked XF86AudioMute exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+bindsym --locked XF86AudioMicMute exec wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+bindsym XF86AudioPlay exec playerctl play-pause
+bindsym XF86AudioNext exec playerctl next
+bindsym XF86AudioPrev exec playerctl previous
+bindsym XF86MonBrightnessUp exec brightnessctl set +5%
+bindsym XF86MonBrightnessDown exec brightnessctl set 5%-
+
+# Startup is separate so configuration testing can exclude all session daemons.
+include /home/butukay/.config/sway/startup.conf
